@@ -27,7 +27,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 .cat{display:flex;align-items:center;gap:8px;margin:6px 0;font-size:14px}
 .cat .bar{flex:1;height:8px;background:var(--line);border-radius:4px;overflow:hidden}
 .cat .bar i{display:block;height:100%;background:var(--main)}
-.cat span:first-child{width:64px}.cat span:last-child{width:70px;text-align:right}
+.cat span:first-child{width:72px;flex:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cat span:last-child{width:70px;flex:none;text-align:right}
 .day{color:var(--sub);font-size:13px;margin:16px 4px 4px;display:flex;justify-content:space-between}
 .item{padding:12px 14px 8px;background:var(--card);border:1px solid var(--line);border-radius:12px;margin:6px 0}
 .item .top{display:flex;align-items:center;gap:12px}
@@ -47,6 +47,11 @@ dialog{border:0;border-radius:16px;background:var(--card);color:var(--text);widt
 dialog::backdrop{background:#0006}
 label{display:block;font-size:13px;color:var(--sub);margin:10px 0 4px}
 input,select{width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text);font:inherit}
+/* iOS Safari 的日期框有內建最小寬度、空值時高度也不同，會撐出容器或與旁邊欄位重疊：取消原生外觀並固定高度 */
+input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width:0;max-width:100%;height:calc(1.4em + 22px);text-align:left}
+input[type=date]::-webkit-date-and-time-value{text-align:left;min-height:1.4em}
+input[type=date]::-webkit-datetime-edit{padding:0}
+dialog{max-height:calc(100dvh - 24px);overflow-y:auto}   /* 手機鍵盤彈出時視窗可捲動，按鈕不會被擋住 */
 .seg{display:flex;flex-wrap:wrap;gap:6px}
 .seg[hidden]{display:none}
 #typeBox[hidden]+#catBox{grid-column:1/-1}   /* 沒有類型選單時，分類佔滿整列 */
@@ -74,6 +79,7 @@ main .card{margin:5px 0}   /* flex 內外距不會合併，所以手機版各減
   /* 左欄緊湊化：展開篩選時盡量不用捲動就能看到全部區塊 */
   #side>.card{padding:10px 12px;margin:8px 0}
   #side input,#side select{padding:6px 8px}
+  #side input[type=date]{height:calc(1.4em + 14px)}
   #side .sum b{font-size:16px}
   #fpanel{gap:4px 8px;margin-top:6px}
   #fpanel label{font-size:12px;margin:0 0 1px}
@@ -673,7 +679,7 @@ function render(){
   $("sInc").textContent=fmt(inc);$("sExp").textContent=fmt(exp);$("sBal").textContent=fmt(inc-exp);
   const ents=Object.entries(by).sort((a,b)=>b[1].v-a[1].v);
   $("breakdown").hidden=!ents.length;
-  $("breakdown").innerHTML=ents.map(([c,b])=>`<div class="cat"><span>${esc(c)}</span><div class="bar"><i style="width:${b.v/exp*100}%"></i></div><span>${fmt(b.v)}</span></div>`).join("");
+  $("breakdown").innerHTML=ents.map(([c,b])=>`<div class="cat"><span title="${esc(c)}">${esc(c)}</span><div class="bar"><i style="width:${b.v/exp*100}%"></i></div><span>${fmt(b.v)}</span></div>`).join("");
   if(!rows.length){$("list").innerHTML='<div class="empty">'+(on?"沒有符合條件的紀錄":"本月尚無紀錄，按 + 新增")+'</div>';$("pager").innerHTML="";return}
   const pages=Math.ceil(rows.length/PER);
   if(page>=pages)page=pages-1;
