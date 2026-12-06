@@ -106,6 +106,8 @@ main .card{margin:5px 0}   /* flex 內外距不會合併，所以手機版各減
 .mv{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .mvarr{grid-column:1/-1;text-align:center;color:var(--sub);font-size:13px}
 #mvGo{background:var(--main);color:#fff;border-color:var(--main)}
+#bdGo{background:var(--exp);color:#fff;border-color:var(--exp)}
+.mv label{margin:4px 0 2px}
 .addbox{display:flex;gap:6px;margin-top:8px}
 .addbox[hidden]{display:none}
 .addbox input{flex:1;min-width:0}
@@ -305,7 +307,7 @@ body:has(dialog[open]){overflow:hidden}          /* 視窗開著時，後面的�
 </dialog>
 
 <dialog id="mgDlg">
-  <div class="mghead"><b>管理類型與分類</b><span><button type="button" id="mvOpen">批次搬移…</button><button type="button" class="x" id="mgX" aria-label="關閉">✕</button></span></div>
+  <div class="mghead"><b>管理類型與分類</b><span><button type="button" id="mvOpen">批次搬移…</button><button type="button" id="bdOpen">批次刪除…</button><button type="button" class="x" id="mgX" aria-label="關閉">✕</button></span></div>
   <input id="mgSearch" type="search" placeholder="搜尋類型或分類">
   <div class="mgcols">
     <section>
@@ -340,6 +342,18 @@ body:has(dialog[open]){overflow:hidden}          /* 視窗開著時，後面的�
   </div>
   <div class="addbox"><small id="mvInfo" style="flex:1;align-self:center;color:var(--sub)"></small><button type="button" id="mvGo">搬移</button></div>
   <div class="row"><button type="button" class="pri" id="mvClose">關閉</button></div>
+</dialog>
+
+<dialog id="bdDlg">
+  <div class="mghead"><b>批次刪除帳目</b><button type="button" class="x" id="bdX" aria-label="關閉">✕</button></div>
+  <p class="mgtip">刪除某類型／分類在一段期間內的帳目；日期留空＝不限，分類選「全部分類」＝該類型所有分類。分類設定本身會保留。</p>
+  <div class="mv">
+    <select id="bdType"></select><select id="bdCat"></select>
+    <div><label>起日</label><input id="bdFrom" type="date"></div>
+    <div><label>迄日</label><input id="bdTo" type="date"></div>
+  </div>
+  <div class="addbox"><small id="bdInfo" style="flex:1;align-self:center;color:var(--sub)"></small><button type="button" id="bdGo">刪除</button></div>
+  <div class="row"><button type="button" class="pri" id="bdClose">關閉</button></div>
 </dialog>
 
 <dialog id="renDlg">
@@ -780,6 +794,47 @@ async function moveRecs(){
   mv.fc="";drawMg();render();
   tell("已搬移 "+recs.length+" 筆帳目。");
 }
+// 批次刪除：類型＋分類（空白＝全部分類）＋日期區間（空白＝不限）
+let bd={t:NOGROUP,c:"",from:"",to:""};
+const bdMatch=()=>data.filter(r=>r.type===bd.t&&(!bd.c||r.cat===bd.c)&&(!bd.from||r.date>=bd.from)&&(!bd.to||r.date<=bd.to));
+function drawBd(){
+  const ts=allTypes();
+  if(!ts.some(t=>t.id===bd.t))bd.t=ts[0].id;
+  if(bd.c&&!catsOf(bd.t).some(c=>c[1]===bd.c))bd.c="";
+  const opt=(arr,sel)=>arr.map(([v,t])=>`<option value="${esc(v)}"${v===sel?" selected":""}>${esc(t)}</option>`).join("");
+  $("bdType").innerHTML=opt(ts.map(t=>[t.id,t.name]),bd.t);
+  $("bdCat").innerHTML=opt([["","（全部分類）"],...catsOf(bd.t).map(c=>[c[1],c[1]])],bd.c);
+  $("bdFrom").value=bd.from;$("bdTo").value=bd.to;
+  const m=bdMatch(),bad=bd.from&&bd.to&&bd.from>bd.to;
+  $("bdInfo").textContent=bad?"起日晚於迄日":"符合 "+m.length+" 筆"+(m.length?"，合計 "+fmt(m.reduce((s,r)=>s+r.amount,0)):"");
+}
+async function bulkDel(){
+  if(bd.from&&bd.to&&bd.from>bd.to)return tell("起日晚於迄日");
+  const m=bdMatch();
+  if(!m.length)return tell("沒有符合的帳目");
+  const what=typeInfo(bd.t).name+" / "+(bd.c||"全部分類");
+  const when=bd.from||bd.to?(bd.from||"最早")+" ～ "+(bd.to||"最新"):"全部期間";
+  if(!await ask("刪除「"+what+"」在 "+when+" 的 "+m.length+" 筆帳目？\n刪除後無法復原（建議先匯出備份）。",{ok:"刪除"}))return;
+  const ids=new Set(m.map(r=>r.id));
+  // 分類只靠帳目推出來（沒存成分類設定）時，帳目刪光後分類會消失：先存成分類設定留著，讓使用者自己決定要不要刪
+  const isDef=n=>n==="其他支出"||n==="其他收入",ops=[];
+  data=data.filter(r=>!ids.has(r.id));
+  [...new Set(m.map(r=>r.cat))].forEach(n=>{
+    if(n==="未分類"||isDef(n)||data.some(r=>r.type===bd.t&&r.cat===n))return;
+    const L=cfg.cats[bd.t]=cfg.cats[bd.t]||[];
+    if(L.some(x=>x[1]===n))return;
+    const sign=sgn(m.find(r=>r.cat===n));
+    L.push(["",n,sign]);ops.push({op:"cset",item:{k:"cat",type:bd.t,name:n,sign}});
+  });
+  lset("ledger.cfg",cfg);save();
+  pushOps([...ops,...m.map(r=>({op:"del",id:r.id}))]);
+  drawBd();if($("mgDlg").open)drawMg();render();
+  tell("已刪除 "+m.length+" 筆帳目。");
+}
+function openBd(t,c){
+  if(t!==undefined){bd.t=t;bd.c=c||""}
+  drawBd();$("bdDlg").showModal();
+}
 let mgOpen=null;   // 目前展開 ⋯ 動作的那一列："t:類型id" 或 "c:分類名稱"
 function drawMg(){
   drawMv();
@@ -803,7 +858,7 @@ function drawMg(){
   const L=catsOf(mgType,true).filter(c=>hit(c[1]));
   const row=([,n,s])=>{
     const cu=isCustomCat(mgType,n),key="c:"+n;
-    const menu=mgOpen===key?acts(`<button type="button" data-rc="${esc(n)}">編輯</button>`+(cu?`<button type="button" data-dc="${esc(n)}">刪除</button>`:"")):"";
+    const menu=mgOpen===key?acts(`<button type="button" data-rc="${esc(n)}">編輯</button>`+(cnt(mgType,n)?`<button type="button" data-bc="${esc(n)}">清除帳目…</button>`:"")+(cu?`<button type="button" data-dc="${esc(n)}">刪除</button>`:"")):"";
     return `<li data-k="${esc(n)}" data-g="${s>0?"i":"e"}">${grip}<span class="nm ${s>0?"ci":"ce"}" title="${esc(n)}">${esc(n)}</span><span class="cnt">${cnt(mgType,n)}</span>`
       +`<button type="button" class="more" data-more="${esc(key)}" title="編輯／刪除">⋯</button>${menu}</li>`;
   };
@@ -1026,6 +1081,7 @@ $("mgCats").onclick=e=>{
   mgOpen=null;
   if(b.dataset.rc!==undefined)editCat(mgType,b.dataset.rc);
   else if(b.dataset.dc!==undefined)delCat(mgType,b.dataset.dc);
+  else if(b.dataset.bc!==undefined){drawMg();openBd(mgType,b.dataset.bc)}
 };
 // 拖曳改變順序：新順序存在 cfg.order，並同步到試算表「設定」；新增帳目的類型／分類選單、篩選選單都依這個順序
 sortable($("mgTypes"),keys=>{
@@ -1043,6 +1099,13 @@ $("mvFromCat").onchange=()=>{mv.fc=$("mvFromCat").value;drawMv()};
 $("mvToType").onchange=()=>{mv.tt=$("mvToType").value;mv.tc="";drawMv()};
 $("mvToCat").onchange=()=>{mv.tc=$("mvToCat").value;drawMv()};
 $("mvGo").onclick=moveRecs;
+$("bdOpen").onclick=()=>openBd(mgType,"");
+$("bdClose").onclick=$("bdX").onclick=()=>$("bdDlg").close();
+$("bdType").onchange=()=>{bd.t=$("bdType").value;bd.c="";drawBd()};
+$("bdCat").onchange=()=>{bd.c=$("bdCat").value;drawBd()};
+$("bdFrom").onchange=()=>{bd.from=$("bdFrom").value;drawBd()};
+$("bdTo").onchange=()=>{bd.to=$("bdTo").value;drawBd()};
+$("bdGo").onclick=bulkDel;
 $("tyAdd").onclick=addTypeFromInput;
 $("caAdd").onclick=addCatFromInput;
 [["tyName","tyAdd"],["caName","caAdd"]].forEach(([i,b])=>$(i).addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();$(b).click()}}));
